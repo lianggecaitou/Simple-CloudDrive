@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HTML基础元素示例</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;  /* 设置字体 */
+            max-width: 600px;               /* 最大宽度 */
+            margin: 0 auto;                 /* 居中显示 */
+            padding: 20px;                  /* 内边距 */
+        }
+        .container {
+            margin-bottom: 20px;           /* 下边距 */
+            padding: 10px;                 /* 内边距 */
+            border: 1px solid #ddd;        /* 边框 */
+            border-radius: 5px;            /* 圆角 */
+            background-color: #f9f9f9;     /* 背景色 */
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+            color: #333;
+        }
+        input {
+            width: 100%;                   /* 宽度100% */
+            padding: 8px;                  /* 内边距 */
+            border: 1px solid #ccc;        /* 边框 */
+            border-radius: 4px;            /* 圆角 */
+            box-sizing: border-box;        /* 盒模型 */
+        }
+        /*焦点状态（用户点击时的效果）*/
+        input:focus {
+            border-color: #4CAF50;         /* 焦点时边框颜色 */
+            outline: none;                 /* 去除默认轮廓 */
+            box-shadow: 0 0 5px rgba(76, 175, 80, 0.3); /* 阴影效果 */
+        }
+        /*按钮悬停效果*/
+        button {
+            background-color: #4CAF50;      /* 背景色 */
+            color: white;                  /* 文字颜色 */
+            padding: 10px 20px;            /* 内边距 */
+            border: none;                  /* 无边框 */
+            border-radius: 4px;            /* 圆角 */
+            cursor: pointer;               /* 手型光标 */
+        }
+        button:hover {
+            background-color: #45a049;     /* 悬停时背景色 */
+        }
+        #result {
+            border: 1px solid #ccc;
+            padding: 10px;
+            margin-top: 20px;
+            min-height: 100px;
+        }
+        /* 错误提示的样式 */
+        .error-message {
+            color: red;           /* 文字颜色设为红色 */
+            font-size: 14px;      /* 字体大小 */
+            margin-top: 5px;      /* 上边距 */
+            display: none;        /* 默认隐藏 */
+        }
+        
+        .input-error {
+            border: 2px solid red; /* 错误时输入框边框变红色 */
+        }
+        
+        .success-message {
+            color: green;         /* 成功提示用绿色 */
+            font-size: 16px;
+            font-weight: bold;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body> 
+    <form id="myForm">
+        <!--
+        Content-Type: multipart/form-data; boundary=...
+        数据格式: 将表单数据分成多个部分，每部分有自己的头部信息
+        特点: 可以同时传输文本字段和二进制文件
+        -->
+        <div class="container"> <!--class=......,给这个容器归在一个类，可以用css对一个类进行美化-->
+            <label for="username">用户名输入框:</label>
+            <!--
+            任务：创建文字标签"文本输入框:"
+            为什么会有标签：让用户知道这个输入框是干什么用的
+            for="textInput"的作用：点击这个标签时，光标会自动跳到对应的输入框
+            -->
+            <input type="text" id="username" name="username" 
+            required placeholder="请输入用户名"
+            maxlength="50"
+            >
+            <!--
+            任务：创建实际的文本输入框
+            type="text"：指定这是一个文本输入框（而不是密码框、按钮等）
+            id="textInput"：给输入框一个唯一ID，与label的for属性对应
+            placeholder="请输入文本"：在输入框内显示灰色提示文字
+            -->
+            <div class="error-message" id="usernameError"></div>
+        </div>
+
+        <div class="container">
+            <label for="textInput">密码输入框:</label>
+            <input type="password" id="password" name="password" required placeholder="请输入密码">
+            <div class="error-message" id="passwordError"></div>
+        </div>
+
+        <div class="container">
+            <label for="textInput">密码确认框:</label>
+            <input type="password" id="passwordConfirm" name="passwordConfirm" required placeholder="请确认密码">
+            <div class="error-message" id="passwordConfirmError"></div>
+        </div>
+
+        <div class="container">
+            <label for="numberInput">电话号码(86):</label>
+            <input type="number" id="phoneNumber" name="phoneNumber" required placeholder="请输入电话号码">
+            <div class="error-message" id="phoneNumberError"></div>
+        </div>
+
+        <div class="container">
+            <label for="emailInput">电子邮箱输入框:</label>
+            <input type="email" id="email" name="email" required placeholder="请输入电子邮箱">
+            <div class="error-message" id="emailError"></div>
+
+
+        <!-- 文件选择  
+        <div class="container">
+            <label for="fileInput">文件选择:</label>
+            <input type="file" id="file" name="file">
+        </div>
+        -->
+       
+        <!--
+        浏览器看到这个类型，自动提供文件选择功能
+        点击按钮 → 浏览器自动打开系统文件选择对话框
+        用户可以选择文件 → 浏览器知道这是文件输入
+        没有JavaScript的情况：
+        ✅ 可以点击选择文件
+        ✅ 浏览器会显示选中的文件名
+        ✅ 可以配合HTML表单提交到服务器
+        ❌ 不能在前端处理文件内容（比如预览图片、验证文件大小等）
+        -->
+
+        <button type="button" id="submitButton">注册</button>
+        <!--
+        任务：创建一个可点击的"提交"按钮
+        为什么会有按钮：让用户可以执行提交操作
+        id="submitButton"：给按钮一个唯一ID，方便JavaScript找到并控制它
+        提交：按钮上显示的文字
+        -->
+
+        <div id="output"></div>
+        <!--
+        任务：创建实际显示结果的空容器
+        为什么是空的：开始时没有结果，等待JavaScript动态填入内容
+        id="output"：给结果显示区域一个唯一ID，JavaScript会把结果放在这里
+        -->
+
+        <!-- 成功消息区域 -->
+        <div id="successMessage" class="success-message"></div>
+        <!-- 在成功消息区域下面添加这个 -->
+        <button type="button" id="loginRedirectButton" style="display: none; 
+        background-color: #007bff; margin-top: 10px;">
+        前往登录页面
+        </button>
+
+        <!-- 按钮 
+        <div class="container">
+            <button type="button" id="submitBtn">提交信息</button>
+            <button type="reset">重置表单</button>
+        </div>
+        -->
+
+        <!--
+        <div id="result">
+            <h2>结果:</h2>
+            <strong>结果显示区:</strong>
+            <div id="output"></div>
+        </div>
+        -->
+
+
+        <!--
+        <div id="result">
+        任务：创建结果显示的主要容器
+        为什么：用来包裹所有与结果显示相关的内容
+        id="result"：给这个区域一个唯一ID，方便CSS和JavaScript操作
+        <strong>结果显示区:</strong>
+        任务：创建加粗的标题文字
+        为什么：让用户知道这个区域是用来显示结果的
+        结果显示区:：显示为加粗文字，起标题作用
+        
+        -->
+  
+        <script>
+            const submitButton = document.getElementById('submitButton');
+            submitButton.addEventListener('click', function() {
+                const userName = document.getElementById('username').value;
+                const passwordInput = document.getElementById('password').value;
+                const passwordConfirm = document.getElementById('passwordConfirm').value;
+                const phoneNumber = document.getElementById('phoneNumber').value;
+                const emailInput = document.getElementById('email').value;
+                //const fileInput = document.getElementById('file');
+
+                const output = `
+                    <p>您的输入为：</p>
+                    <p>用户名输入: ${userName}</p>
+                    <p>电话号码输入: ${phoneNumber}</p>
+                    <p>电子邮箱输入: ${emailInput}</p>
+                    <p>密码输入: ${passwordInput}</p>
+                    <p>密码确认: ${passwordConfirm}</p>
+                `;
+
+                document.getElementById('output').innerHTML = output;
+
+                // 清除所有之前的错误提示
+                clearAllErrors();
+
+                let hasError = false;
+
+                if (userName === '') {
+                    showError('usernameError', '用户名不能为空');
+                    hasError = true;
+                }
+                //验证密码
+                if (passwordInput ==='') {
+                    showError('passwordError', '密码不能为空');
+                    hasError = true;
+                } 
+                else if (passwordConfirm ==='') {
+                    showError('passwordConfirmError', '请确认密码');
+                    hasError = true;
+                }
+                else if (passwordInput !== passwordConfirm) {
+                    showError('passwordConfirmError', '两次输入的密码不匹配');
+                    hasError = true;
+                }
+
+                // 验证手机号（简单的格式验证）
+                if (phoneNumber === '') {
+                    showError('phoneNumberError', '手机号不能为空');
+                    hasError = true;
+                } else if (!/^1[3-9]\d{9}$/.test(phoneNumber)) {
+                    showError('phoneNumberError', '请输入正确的手机号格式');
+                    hasError = true;
+                }
+                // 验证电子邮箱（简单的格式验证）
+                if (emailInput === '') {
+                    showError('emailError', '电子邮箱不能为空');
+                    hasError = true;
+                } else if (!/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(emailInput)) {
+                    showError('emailError', '请输入正确的电子邮箱格式（如：example@domain.com）');
+                    hasError = true;
+                }
+                // 如果没有错误，可以提交表单
+                if (!hasError) {
+                    showSuccess('验证通过，正在注册...');
+                    const formData = JSON.stringify({
+                        username: userName,
+                        password: passwordInput,
+                        phoneNumber: phoneNumber,
+                        email: emailInput
+                    });
+
+
+                    /*
+                    if (fileInput.files[0]) {
+                        formData.append('file', fileInput.files[0]);
+                    }*/
+                    
+                    fetch('http://localhost:5000/api/register', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                        },
+                        body: formData
+                    })
+                    .then(response=> {
+                        if (!response.ok) {
+                            throw new Error('网络响应失败');
+                        }
+                        return response.json();
+                    })
+                    .then(data => {
+                        console.log('服务器响应:', data);
+                        if (data.status === 'success') {
+                            showSuccess('注册成功！');
+                            document.getElementById('output').innerHTML = `
+                                <p style="color: green;">注册成功！</p>
+                                <p>用户名: ${userName}</p>
+                                <p>手机号: ${phoneNumber}</p>
+                                <p>电子邮箱: ${emailInput}</p>
+                            `;
+                            // 显示登录跳转按钮
+                            const loginButton = document.getElementById('loginRedirectButton');
+                            loginButton.style.display = 'block';
+
+                        } else {
+                            showSuccess('注册失败');
+                            document.getElementById('output').innerHTML = `
+                                <p style="color: red;">注册失败: ${data.message}</p>
+                            `;
+                            // 注册失败时隐藏登录按钮
+                            document.getElementById('loginRedirectButton').style.display = 'none';
+                        }
+                    })
+                    .catch(error => {
+                        console.error('注册请求失败:', error);
+                        showSuccess('注册失败，请检查后端服务器是否启动');
+                        document.getElementById('output').innerHTML = `
+                            <p style="color: red;">网络错误: ${error.message}</p>
+                            <p>请确保后端服务器正在运行：python app.py</p>
+                        `;
+                    });
+                }else {
+                    showSuccess('请检查表单中的错误');
+                }
+            });
+
+            function showError(elementId,message){
+                const errorElement = document.getElementById(elementId);
+                if (errorElement) {
+                    errorElement.textContent = message;
+                    /*
+                    errorElement.textContent = message;
+                    作用：设置或获取元素的文本内容
+                    对比：innerHTML 可以包含HTML标签，textContent 只处理纯文本
+                    示例：<div>原来内容</div> → 设置后变成 <div>message</div>
+                    */
+                    errorElement.style.display = 'block';
+                    /*
+                    作用：控制元素的显示和隐藏
+                    常用值：
+                    'none'：隐藏元素
+                    'block'：显示为块级元素
+                    'inline'：显示为行内元素
+                    */
+                   const inputId =elementId.replace('Error', '');
+                   const inputElement = document.getElementById(inputId);
+                   errorElement.classList.add('input-error');
+                }
+            }
+
+            function clearAllErrors(){
+                //找到所有错误提示元素，类为error-message
+                const errorMessages = document.querySelectorAll('.error-message');
+                 // 遍历每个错误提示元素
+                 /*
+                 forEach() 方法
+                 一个函数，这个函数会对每个元素执行
+                 */
+                errorMessages.forEach(function(element){
+                    element.style.display = 'none';
+                    element.classList.remove('input-error');
+                });
+                // 清除所有输入框的错误样式
+                const inputElements = document.querySelectorAll('input');
+                inputElements.forEach(function(input) {
+                    input.classList.remove('input-error');
+                });
+                
+                // 清除成功信息
+                document.getElementById('successMessage').textContent = '';
+            }
+            // 显示成功信息的函数
+            function showSuccess(message) {
+                const successElement = document.getElementById('successMessage');
+                if (successElement){
+                    successElement.textContent = message;
+                    successElement.style.display = 'block';  // 确保显示
+            
+                }
+            }
+            document.getElementById('loginRedirectButton').addEventListener('click',function(){
+                window.location.href = 'index.html';
+            })
+        </script>
+   
+    </form>
+</body>

@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>极简云盘秒传</title>
+    <!-- 【新增】引入 Crypto-JS 库，用于在浏览器端计算 SHA256 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/scrypt-js/3.0.1/scrypt.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/web-streams-polyfill@3/dist/polyfill.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/streamsaver@2.0.6/StreamSaver.min.js"></script>
+    <script>
+    // 必须配置：StreamSaver 需要一个中间人页面来配合 ServiceWorker
+    // 在本地 localhost 开发环境下，可以直接用官方提供的 github pages
+    streamSaver.mitm = 'https://jimmywarting.github.io/StreamSaver.js/mitm.html?version=2.0.0'
+    </script>
+    <style>
+        /* 仅保留必要样式，避免复杂 */
+        body {
+            font-family:  Arial, sans-serif;
+            max-width: 600px;
+            margin: 50px auto;
+            padding: 0 20px;
+        }
+        .container {
+            text-align: center;
+            padding: 30px;
+            border: 1px solid #ddd;
+            border-radius: 10px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        button { 
+            padding: 10px 15px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            margin-left: 5px;
+        }
+        #fileInput {
+            margin: 20px 0;
+            padding: 10px;
+            width: 80%;
+        }
+        #uploadBtn {
+            padding: 12px 30px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        #uploadBtn:hover {
+            background-color: #45a049;
+        }
+        #logoutBtn { /* 【新增】登出按钮样式 */
+            background-color: #f44336; /* 红色 */
+            color: white;
+            float: right; /* 浮动到右上角 */
+        }
+        #status {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 5px;
+            font-size: 14px;
+            text-align: left;
+        }
+        .success {
+            background-color: #dff0d8;
+            color: #3c763d;
+            border: 1px solid #d6e9c6;
+        }
+        .error {
+            background-color: #f2dede;
+            color: #a94442;
+            border: 1px solid #ebccd1;
+        }
+        .loading {
+            background-color: #d9edf7;
+            color: #31708f;
+            border: 1px solid #bce8f1;
+        }
+        /* --- 文件列表样式 --- */
+        #fileListContainer {
+            text-align: left; /* 列表内容居左 */
+            min-height: 100px;
+        }
+        #fileList {
+            list-style: none; /* 移除列表的点点 */
+            padding: 0;
+        }
+        #fileList li {
+            padding: 15px;
+            border-bottom: 1px solid #eee;
+            display: flex;
+            justify-content: space-between; /* 文件名在左，按钮在右 */
+            align-items: center;
+        }
+        #fileList li:last-child {
+            border-bottom: none;
+        }
+        #fileList .file-info {
+            font-size: 16px;
+        }
+        #fileList .file-size {
+            font-size: 12px;
+            color: #777;
+            margin-left: 10px;
+        }
+        #fileList .share-btn {
+            background-color: #ff9800; /* 橙色 */
+            color: white;
+        }
+        /* --- 【新增】分享弹窗样式 --- */
+        #shareModal {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+            z-index: 1000;
+            display: none; /* 默认隐藏 */
+            width: 90%;
+            max-width: 500px;
+            text-align: left; /* 弹窗内容居左 */
+        }
+        #shareModal input {
+            width: 100%;
+            padding: 8px;
+            box-sizing: border-box; /* 确保 padding 不会撑开宽度 */
+            margin-top: 10px;
+            font-size: 14px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <button id="logoutBtn">登出</button>
+    <div class="container">
+        <h1>云盘秒传功能</h1>
+        <!-- 文件选择框 -->
+        <input type="file" id="fileInput" accept="*">
+        <!-- 上传按钮 -->
+        <button id="uploadBtn">开始上传/秒传</button>
+        <!-- 状态显示区（结果会在这里展示） -->
+        <div id="status"></div>
+    </div>
+
+    <!-- 文件列表区域 -->
+    <div class="container" id="fileListContainer">
+        <h2>我的文件</h2>
+        <ul id="fileList">
+            <!-- JavaScript 将在这里填充文件 -->
+            <li id="loadingFiles">正在加载文件列表...</li>
+        </ul>
+    </div>
+    <!-- 分享链接弹窗 (默认隐藏) -->
+    <div id="shareModal">
+        <h3>分享链接</h3>
+        <p>分享链接已生成，复制发送给好友：</p>
+        <input type="text" id="shareLinkInput" readonly>
+        <p style="margin-top: 15px;">提取码：</p>
+        <input type="text" id="sharePasswordInput" readonly>
+        <br><br>
+        <button id="closeShareModalBtn">关闭</button>
+    </div>
+
+    <script>
+        //SHA-256 算法属于“CPU 密集型”，它的计算过程很简单，非常容易被 GPU（显卡）大规模并行加速。攻击者如果写一个脚本调用显卡，算力可能是浏览器的几千倍。
+        //为了“公平”，我们要把算法换成 Scrypt
+        
+        // 1. 获取页面元素
+        const fileInput = document.getElementById('fileInput');
+        const uploadBtn = document.getElementById('uploadBtn');
+        const status = document.getElementById('status');
+        const logoutBtn = document.getElementById('logoutBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const fileList = document.getElementById('fileList');
+        const shareModal = document.getElementById('shareModal');
+        const shareLinkInput = document.getElementById('shareLinkInput');
+        const sharePasswordInput = document.getElementById('sharePasswordInput');
+        const closeShareModalBtn = document.getElementById('closeShareModalBtn');
+        
+        // 配置：分片大小 2MB
+        const CHUNK_SIZE = 2 * 1024 * 1024;
+        const DOWNLOAD_CHUNK_SIZE = 2 * 1024 * 1024; // 下载时用 2MB 分片
+
+        // 2. 流式计算 Hash (解决 Hash 时的内存爆炸)
+        async function calculateFileHashStream(file) {
+            const hasher = crypto.subtle.digest;
+            // 注意：Web Crypto 的 digest 不支持流式 update (直到最近的标准)。
+            // 变通：如果文件特别大，通常需要用 WASM 版的 hash 库，
+            // 但为了不引入外部库，我们这里先用简单的 "分块 SHA-256" 模拟，
+            // 或者（更推荐）使用 crypto-js 的渐进式 Hash。
+            // 鉴于原项目引入了 crypto-js，我们用它来做 Hash，用 WebCrypto 做加密。
+            
+            return new Promise((resolve, reject) => {
+                const algo = CryptoJS.algo.SHA256.create();
+                let offset = 0;
+                
+                const reader = new FileReader();
+                reader.onerror = reject;   // 读取出错时，拒绝 Promise（向外抛出错误）
+                
+                //递归读取下一块的函数（核心流式逻辑）
+                function readNext() {
+                    if (offset >= file.size) {
+                        // 结束
+                        // 最终计算出完整哈希值，转成字符串返回
+                        resolve(algo.finalize().toString());
+                        return;
+                    }
+                    // 截取文件的当前块：从 offset 开始，读取 CHUNK_SIZE 大小的内容
+                    const slice = file.slice(offset, offset + CHUNK_SIZE);
+                    // 以 ArrayBuffer 格式读取这个块（二进制格式，适合哈希计算）
+                    reader.readAsArrayBuffer(slice);
+                }
+                //每块读取成功后的处理逻辑
+                reader.onload = function(e) {
+                    // 将 ArrayBuffer 转为 WordArray 喂给 CryptoJS
+                    const wordArray = CryptoJS.lib.WordArray.create(e.target.result);
+                    // 把当前块的 WordArray 喂给哈希器（增量更新：哈希器会累积计算所有块的摘要）
+                    algo.update(wordArray);
+                    
+                    // 内存回收：显式释放
+                    e.target.result = null; 
+                    
+                    offset += CHUNK_SIZE;
+                    showStatus(`正在计算Hash... ${Math.round(offset/file.size*100)}%`, 'loading');
+                    // 递归读取下一块
+                    readNext();
+                };
+                //启动第一次读取（触发整个流式流程）
+                readNext();
+            });
+        }
+
+        // 3. 显示状态（成功/失败/加载中）
+        function showStatus(text, type) {
+            status.innerHTML = text;
+            status.className = type; // 加样式
+        }
+
+        // 辅助函数：触发 Blob 下载
+        function triggerDownload(blob, filename) {
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+        }
+
+        // --- 修改开始 ---
+        // 通用的 Worker 任务运行器 (替换掉原来的 runWorkerTask)
+        function runWorkerTask(message) {
+            return new Promise((resolve, reject) => {
+                // 1. 创建 Worker 实例
+                const worker = new Worker('worker.js');
+
+                // 2. 监听 Worker 的反馈
+                worker.onmessage = function(e) {
+                    const data = e.data;
+                    
+                    if (data.type === 'success') {
+                        // console.log(`Worker 任务完成`, data); // 调试用
+                        worker.terminate(); // 用完即焚
+                        resolve(data); // 返回结果
+                    } 
+                    else if (data.type === 'error') {
+                        worker.terminate();
+                        reject(new Error(data.msg));
+                    }
+                    else if (data.type === 'progress') {
+                        // 更新 UI 提示
+                        if(typeof showStatus === 'function') {
+                            // 这里判断一下，避免疯狂刷新DOM
+                            console.log("Worker进度:", data.msg);
+                            // 只有当状态文案不一样时才更新，防止覆盖掉原本的 "2/5..." 前缀
+                            // 或者你可以直接把 data.msg 显示出来，看你的 UI 设计
+                            // 简单的做法：
+                            // const statusDiv = document.getElementById('status');
+                            // if (statusDiv) statusDiv.innerHTML += ` <span style="font-size:10px">.</span>`;
+                        }
+                    }
+                };
+
+                worker.onerror = function(err) {
+                    worker.terminate();
+                    reject(new Error("Worker 发生脚本错误: " + err.message));
+                };
+
+                // 3. 发送任务给 Worker
+                // 【关键修复】：直接发送传入的 message 对象，不要再包一层 {challenge...}
+                worker.postMessage(message);
+            });
+        }
+        // --- 修改结束 ---
+
+        // 4. 核心逻辑：上传/秒传
+        
+        async function handleUpload() {
+            const file = fileInput.files[0];
+            if (!file) {
+                showStatus('请先选择要上传的文件！', 'error');
+                return;
+            }
+
+            // 【新增】获取用户密码用于加密信封
+            // 在真实场景中，这个密码应该来自登录后的 session 或 localStorage
+            // 这里作为演示，手动输入
+            const userPassword = prompt("请输入您的安全密码用于加密文件：\n(需要记住否则日后下载无法解密)");
+            if (!userPassword) {
+                showStatus('必须输入密码才能进行加密上传！', 'error');
+                return;
+            }
+
+            // 禁用按钮，防止重复提交
+            uploadBtn.disabled = true;
+            const fileName = file.name;
+            const fileType = file.type;
+            // 记录原始大小用于显示，但上传的是密文可能会变大
+            const originalSize = file.size;
+
+            let startSec = new Date().getSeconds();
+
+            try {
+                // --- 第一步：流式计算 Hash ---
+                showStatus('1/5 正在计算文件指纹...', 'loading');
+                const fileHash = await calculateFileHashStream(file);
+                console.log("File Hash:", fileHash);
+
+
+                const storageID = CryptoJS.SHA256(fileHash).toString(); 
+                console.log("Storage ID:", storageID);     // 这是发给服务器的索引
+
+                // --- 2. PoW 挑战  ---
+                showStatus(`2/5 获取PoW挑战...`, 'loading');
+                const powResponse = await fetch('http://localhost:5000/api/pow_challenge', {credentials: 'include'});
+                const powData = await powResponse.json();
+                showStatus(`2/5 正在进行PoW计算(难度:${powData.difficulty})...`, 'loading');
+                const powResult = await runWorkerTask({
+                    type: 'pow',
+                    challenge: powData.challenge,
+                    difficulty: powData.difficulty
+                });
+                const nonce = powResult.nonce; // 拿到算出结果
+
+                // --- 3. 查重  ---
+                showStatus(`3/5 验证并上传...`, 'loading');
+                
+                const checkRes = await fetch('http://localhost:5000/api/check_hash', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        file_name: fileName,
+                        file_hash: storageID,
+                        challenge: powData.challenge,
+                        nonce: nonce
+                    }),
+                    credentials: 'include'
+                });
+                const checkResult = await checkRes.json();
+
+                // --- 【新增】处理所有权挑战 ---
+                if (checkResult.status === 'ownership_challenge') {
+                    showStatus(`⚠ 检测到云端已存在，正在进行所有权验证...`, 'loading');
+                    
+                    const offsets = checkResult.offsets; // 后端发来的随机位置
+                    const length = checkResult.length;
+                    const answers = [];
+
+                    // 循环处理每个挑战点
+                    for (let offset of offsets) {
+                        // 1. 从本地文件切片 (读取 Plaintext)
+                        const blobSlice = file.slice(offset, offset + length);
+                        const sliceBuffer = await blobSlice.arrayBuffer();
+                        
+                        // 2. 调用 Worker 加密 (生成 Ciphertext)
+                        // 注意：必须用原始 fileHash (Key) 加密
+                        const encResult = await runWorkerTask({
+                            type: 'encrypt_range',
+                            chunkBuffer: sliceBuffer,
+                            fileHash: fileHash, 
+                            offset: offset
+                        });
+                        
+                        // 3. 计算 Ciphertext 的 Hash (SHA256)
+                        // 这样只发 Hash 给后端，不发数据，节省带宽
+                        const algo = CryptoJS.algo.SHA256.create();
+                        algo.update(CryptoJS.lib.WordArray.create(encResult.encryptedBuffer));
+                        const hashHex = algo.finalize().toString();
+                        
+                        answers.push(hashHex);
+                    }
+
+                    // 4. 生成信封 (既然证明了我有文件，我就得把我的信封交上去)
+                    // (复用下面的信封生成逻辑，或者这里单独生成一次)
+                    const envResult = await runWorkerTask({
+                        type: 'generate_envelope',
+                        fileHash: fileHash,
+                        userPassword: userPassword
+                    });
+
+                    // 5. 提交答案
+                    const verifyRes = await fetch('http://localhost:5000/api/verify_ownership', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            answers: answers,
+                            key_envelope: envResult.envelope
+                        }),
+                        credentials: 'include'
+                    });
+                    
+                    const verifyResult = await verifyRes.json();
+                    if (verifyResult.status === 'success') {
+                        showStatus('✅ 所有权验证通过！秒传成功！', 'success');
+                        loadMyFiles();
+                        uploadBtn.disabled = false;
+                        return; // 结束流程
+                    } else {
+                        throw new Error("验证失败：" + verifyResult.msg);
+                    }
+                }
+
+                if (checkResult.status !== 'success') throw new Error(checkResult.msg);
+
+                if (checkResult.exists) {
+                    // 【秒传命中】
+                    // 以前直接结束，现在必须补传 "密钥信封"
+                    // 因为这个文件虽然服务器有，但那是别人的密文，我自己解不开
+                    // 我必须把用我密码加密的 key_envelope 存进去
+                    
+                    // 这里我们需要后端支持一个补传信封的接口，
+                    // 或者简单的做法：直接当作新上传，后端检测到 hash 存在时只更新 user_files
+                    
+                    // 为了简单，我们直接复用下面的 upload 接口
+                    // 只要 file_hash 相同，后端逻辑(见下文)应该能处理
+                    showStatus(`秒传命中！正在同步密钥信封...`, 'loading');
+                    // 继续走下面的上传流程，但传的是空文件或者标记一下？
+                    // 不，最稳妥的是直接复用上传逻辑，后端会处理 "Insert Ignore files" 和 "Insert user_files"
+                    // 但为了节省流量，最好后端 check_hash 能返回 "请补传信封"。
+                    
+                    // 既然我们不想改太多后端逻辑，我们直接调用 upload 接口
+                    // 虽然会把密文再发一次有点浪费，但逻辑最简单。
+                    // 改进点：后端 /api/upload 发现 file_hash 存在时，直接扔掉文件，只存 user_files
+                }
+
+                // --- 第三步：生成密钥信封 ---
+                // 这一步不需要读取文件，只要 Hash
+                const envResult = await runWorkerTask({
+                    type: 'generate_envelope',
+                    fileHash: fileHash,
+                    userPassword: userPassword
+                });
+                const keyEnvelope = envResult.envelope;
+
+
+                // --- 第四步：分块加密并上传 (核心 Fix) ---
+                const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+                
+                for (let i = 0; i < totalChunks; i++) {
+                    const start = i * CHUNK_SIZE;
+                    const end = Math.min(start + CHUNK_SIZE, file.size);
+                    const chunkBlob = file.slice(start, end);
+                    
+                    // A. 读取切片为 ArrayBuffer
+                    const chunkBuffer = await chunkBlob.arrayBuffer();
+
+                    // B. 发送给 Worker 加密
+                    // 注意：我们必须告诉 Worker 这是第几块，以便它计算 AES-CTR 的 Counter
+                    showStatus(`4/5 加密分片 ${i+1}/${totalChunks}...`, 'loading');
+                    
+                    const encResult = await runWorkerTask({
+                        type: 'encrypt_chunk',
+                        chunkBuffer: chunkBuffer,
+                        fileHash: fileHash,
+                        chunkIndex: i,
+                        chunkSize: CHUNK_SIZE
+                    });
+                    
+                    const encryptedChunk = encResult.encryptedBuffer; // Uint8Array
+
+                    // C. 上传分片
+                    showStatus(`5/5 上传分片 ${i+1}/${totalChunks}...`, 'loading');
+                    
+                    const formData = new FormData();
+                    // 将加密后的 Buffer 转为 Blob 上传
+                    const encBlob = new Blob([encryptedChunk]);
+                    
+                    formData.append('file', encBlob);
+                    formData.append('file_hash', fileHash);
+                    formData.append('chunk_index', i);
+                    formData.append('total_chunks', totalChunks);
+                    // 只在第一片或最后一片带元数据即可，这里简化每次都带
+                    if (i === totalChunks - 1) {
+                        formData.append('original_name', file.name);
+                        formData.append('file_size', file.size);
+                        formData.append('mime_type', file.type);
+                        formData.append('key_envelope', keyEnvelope);
+                    }
+
+                    const res = await fetch('http://localhost:5000/api/upload_chunk', {
+                        method: 'POST',
+                        body: formData,
+                        credentials: 'include'
+                    });
+                    
+                    const resData = await res.json();
+                    if (resData.status === 'error') throw new Error(resData.msg);
+                }
+
+                showStatus('上传成功！', 'success');
+                loadMyFiles();
+
+            } catch (e) {
+                console.error(e);
+                showStatus(`错误: ${e.message}`, 'error');
+            } finally {
+                uploadBtn.disabled = false;
+            }
+        }
+
+        // 5. 绑定按钮点击事件（点击按钮触发上传）
+        let startSec;
+        uploadBtn.addEventListener('click', () => {
+            startSec = new Date().getSeconds(); // 记录开始时间
+            handleUpload();
+        });
+
+        // 登出功能
+        logoutBtn.addEventListener('click', async () => {
+            try {
+                const response = await fetch('http://localhost:5000/api/logout', {
+                    method: 'POST',
+                    credentials: 'include' // 如果需要发送cookie
+                });
+
+                // 检查是否因为未登录而被401拒绝
+                if (response.status === 401) {
+                    showStatus('您尚未登录，无需登出。', 'error');
+                    return;
+                }
+
+                const result = await response.json();
+                if (result.status === 'success') {
+                    showStatus('登出成功，正在跳转到登录页面...', 'success');
+                    // 延迟跳转，让用户能看到消息
+                    setTimeout(() => {
+                        window.location.href = 'index.html'; // 跳转到登录页面
+                    }, 1500); // 1.5秒后跳转
+                } else {
+                    showStatus('登出失败：' + (result.message || '未知错误'), 'error');
+                }
+            } catch (e) {
+                showStatus('：' + e.message,'error');
+            }
+        });
+
+        //加载和显示文件列表
+        // (辅助函数：格式化文件大小)
+        function formatFileSize(bytes){
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        //加载我的文件列表
+        async function loadMyFiles(){
+            fileList.innerHTML = '<li>正在加载文件列表...</li>';
+            try{
+                //调用后端/api/myfiles
+                const response = await fetch('http://localhost:5000/api/myfiles',{
+                    method:'GET',
+                    credentials:'include' //需要发送cookie
+                });
+                const data = await response.json();
+                if(data.status === 'success' && data.files){
+                    if(data.files.length === 0){
+                        fileList.innerHTML = '<li>您的云盘是空的，快上传一个文件吧！</li>';
+                        return;
+                    }else{
+                        // 有文件，开始构建列表
+                        fileList.innerHTML = ''; // 清空 "加载中..."
+                        //遍历后端传回的文件
+
+                        data.files.forEach(file=>{
+                            const displayName=file.custom_name || file.original_name;
+                            const fileSize = formatFileSize(file.file_size);
+                            //创建新列表项
+                            const li = document.createElement('li');
+                            //设置li里面的HTML
+                            // 2. 【安全修复核心】使用 DOM API 创建元素并设置 textContent
+                            // 不再使用 innerHTML 拼接 displayName
+                            // 左侧：文件信息容器
+                            const infoDiv = document.createElement('div');
+                            
+                            // 文件名 Span
+                            const nameSpan = document.createElement('span');
+                            nameSpan.className = 'file-info';
+                            nameSpan.textContent = displayName; // <--- 关键！这会把 <script> 变成纯文本显示
+                            
+                            // 文件大小 Span
+                            const sizeSpan = document.createElement('span');
+                            sizeSpan.className = 'file-size';
+                            sizeSpan.textContent = ` (${fileSize})`; // 也可以用 textContent
+
+                            infoDiv.appendChild(nameSpan);
+                            infoDiv.appendChild(sizeSpan);
+
+                            // 右侧：按钮容器 (按钮的 HTML 是硬编码的，相对安全)
+                            const btnDiv = document.createElement('div');
+                            btnDiv.innerHTML = `
+                                <button class="share-btn" data-userfileid="${file.user_file_id}">分享</button>
+                                <button class="download-btn" data-userfileid="${file.user_file_id}">下载</button>
+                            `;
+
+                            // 3. 组装
+                            li.appendChild(infoDiv);
+                            li.appendChild(btnDiv);
+                            fileList.appendChild(li);// 把这个 li 添加到列表中
+                        })
+                    }
+                }else{
+                    fileList.innerHTML = `<li style="color: red;">加载文件列表失败: ${data.msg || '未知错误'}</li>`;
+                }
+            }catch(e){
+                fileList.innerHTML = `<li style="color: red;">网络错误: ${e.message}</li>`;
+            }
+        }
+
+
+        // 我们不给每个按钮单独添加监听器, 而是监听整个列表
+        // 监听器 (替换旧的逻辑)
+        fileList.addEventListener('click', async function(event) {
+            const target = event.target;
+            const userFileId = target.dataset.userfileid;
+            if (!userFileId) return;
+
+            // --- 下载按钮 ---
+            if (target.classList.contains('download-btn')) {
+                target.disabled = true;
+                target.textContent = '准备下载...';
+
+                try {
+                    const userPassword = prompt("请输入解密密码：");
+                    if (!userPassword) throw new Error("取消下载");
+
+                    // 1. 获取信封 & 文件元数据 (不做下载，只发 HEAD 请求拿大小，或者直接由后端返回大小)
+                    // 这里为了简单，我们先调之前写的接口拿信封，元数据其实在列表里就有
+                    const [envRes, headRes] = await Promise.all([
+                        fetch(`http://localhost:5000/api/key_envelope/${userFileId}`, { credentials: 'include' }),
+                        // 我们发一个 HEAD 请求来确认文件总大小（避免列表上的大小不准）
+                        fetch(`http://localhost:5000/api/download/${userFileId}`, { method: 'HEAD', credentials: 'include' })
+                    ]);
+
+                    if (!envRes.ok) throw new Error("获取密钥失败");
+                    const envData = await envRes.json();
+                    
+                    // 从 Content-Length 拿真实加密文件大小
+                    const totalSize = parseInt(headRes.headers.get('Content-Length'));
+                    if (!totalSize) throw new Error("无法获取文件大小");
+
+                    // 2. 解开信封拿 Hash (复用 Worker)
+                    const unwrapResult = await runWorkerTask({
+                        type: 'unwrap_envelope',
+                        envelope: envData.key_envelope,
+                        password: userPassword
+                    });
+                    const fileHash = unwrapResult.fileHash;
+
+                    // 3. 【核心变化】创建 StreamSaver 写入流
+                    const fileName = target.closest('li').querySelector('.file-info').textContent.trim();
+                    const fileStream = streamSaver.createWriteStream(fileName, {
+                        size: totalSize // 这里的 size 是密文大小，解密后几乎一样（CTR模式不改变大小）
+                    });
+                    const writer = fileStream.getWriter();
+
+                    // 4. 【核心变化】循环分片下载 + 解密 + 写入
+                    target.textContent = '下载中 0%';
+                    let downloadedBytes = 0;
+
+                    while (downloadedBytes < totalSize) {
+                        const start = downloadedBytes;
+                        const end = Math.min(start + DOWNLOAD_CHUNK_SIZE - 1, totalSize - 1);
+
+                        // A. 发送 Range 请求只下载一小块
+                        const chunkRes = await fetch(`http://localhost:5000/api/download/${userFileId}`, {
+                            headers: { 'Range': `bytes=${start}-${end}` },
+                            credentials: 'include'
+                        });
+                        const chunkBlob = await chunkRes.blob();
+                        const chunkBuffer = await chunkBlob.arrayBuffer();
+
+                        // B. Worker 解密这一块
+                        // 注意：ChunkIndex = downloadedBytes / CHUNK_SIZE ? 
+                        // 不，AES-CTR 需要精确的字节偏移量。
+                        // 刚才 Worker 里的逻辑是用 chunkIndex * chunkSize 来算的。
+                        // 我们可以稍微改一下 Worker 或者直接按块传。
+                        // 既然我们要复用 worker，就算一下 index
+                        const chunkIndex = Math.floor(start / DOWNLOAD_CHUNK_SIZE);
+
+                        const decryptResult = await runWorkerTask({
+                            type: 'decrypt_chunk',
+                            chunkBuffer: chunkBuffer,
+                            fileHash: fileHash,
+                            chunkIndex: chunkIndex,
+                            chunkSize: DOWNLOAD_CHUNK_SIZE
+                        });
+
+                        // C. 写入硬盘
+                        await writer.write(new Uint8Array(decryptResult.decryptedBuffer));
+
+                        // D. 更新进度
+                        downloadedBytes += chunkBuffer.byteLength;
+                        const progress = Math.round((downloadedBytes / totalSize) * 100);
+                        target.textContent = `下载中 ${progress}%`;
+                    }
+
+                    // 5. 关闭流
+                    writer.close();
+                    showStatus('下载完成', 'success');
+
+                } catch (e) {
+                    console.error(e);
+                    showStatus(`下载失败: ${e.message}`, 'error');
+                    // 如果出错，记得关闭流，不然浏览器下载任务会挂起
+                    if (typeof writer !== 'undefined') writer.abort(e);
+                } finally {
+                    target.disabled = false;
+                    target.textContent = '下载';
+                }
+            }
+            // --- 分享按钮 (更新 Re-Encrypt) ---
+            if (target.classList.contains('share-btn')) {
+                // ... (输入密码逻辑同前) ...
+                const userPassword = prompt("请输入您的登录密码以授权分享：");
+                if (!userPassword) return;
+
+                target.disabled = true;
+                try {
+                    // 1. 获取旧信封
+                    const envRes = await fetch(`http://localhost:5000/api/key_envelope/${userFileId}`, { credentials: 'include' });
+                    const envData = await envRes.json();
+                    
+                    // 2. 生成随机提取码
+                    const sharePassword = Array.from(window.crypto.getRandomValues(new Uint8Array(4))) // 4字节 hex = 8字符
+                        .map(b => b.toString(16).padStart(2, '0')).join('');
+
+                    // 3. Worker 重加密
+                    const reEncResult = await runWorkerTask({
+                        type: 're_encrypt', // 新任务名
+                        userEnvelope: envData.key_envelope,
+                        userPassword: userPassword,
+                        sharePassword: sharePassword
+                    });
+
+                    // 4. 发送后端 (同旧代码)
+                    const response = await fetch('http://localhost:5000/api/shares', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ 
+                            user_file_id: userFileId,
+                            password: sharePassword,
+                            key_envelope: reEncResult.shareEnvelope 
+                        }),
+                        credentials: 'include'
+                    });
+                    // ... (后续 UI 显示逻辑不变) ...
+                    const data = await response.json();
+                    if(data.status === 'success') {
+                        document.getElementById('shareLinkInput').value = `${window.location.origin}/share.html?code=${data.share_code}`;
+                        document.getElementById('sharePasswordInput').value = data.password;
+                        document.getElementById('shareModal').style.display = 'block';
+                        showStatus('分享成功', 'success');
+                    }
+                } catch(e) {
+                    showStatus('分享失败:' + e.message, 'error');
+                } finally {
+                    target.disabled = false;
+                }
+            }
+        });
+
+
+
+        // --- 【新增 9】: 关闭分享弹窗 ---
+        closeShareModalBtn.addEventListener('click', () => {
+            shareModal.style.display = 'none';
+        });
+
+        // --- 页面加载时自动执行 ---
+        
+        // 当窗口（页面）完全加载完毕时
+        window.onload = () => {
+            // 自动去加载文件列表
+            loadMyFiles();
+        };
+
+        
+
+
+        //async 是 JavaScript 中用于定义异步函数的关键字
+        //异步操作（需要等待的操作）
+        /*
+        // 异步操作 - 需要时间等待，不阻塞后续代码
+            console.log("开始读取文件");
+            readFileContent();  // 这个操作需要时间，不会立即完成
+            console.log("继续执行其他代码"); // 不会等待文件读取完成
+        */
+       //await 只能在 async 函数内部使用：
+
+       //两种写法
+       /*
+       // 复杂的嵌套，难以阅读
+            fetch('/api/user')
+                .then(response => response.json())
+                .then(user => {
+                    fetch(`/api/posts/${user.id}`)
+                        .then(response => response.json())
+                        .then(posts => {
+                            console.log(posts);
+                        });
+                });
+            
+                async function getUserPosts() {
+                const response = await fetch('/api/user');
+                const user = await response.json();
+                
+                const postsResponse = await fetch(`/api/posts/${user.id}`);
+                const posts = await postsResponse.json();
+                
+                console.log(posts);
+}
+       */
+    </script>
+</body>
+</html>
+
+<!--
+JSON (application/json)：用来传输纯文本数据（字符串、数字、数组、对象）。它非常适合传输“配置信息”、“设置”、“描述数据”。
+
+FormData (multipart/form-data)：专门用来传输二进制文件，同时也可以附带一些文本数据。
+-->

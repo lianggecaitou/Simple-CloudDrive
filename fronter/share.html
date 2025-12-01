@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>文件分享</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="https://cdn.jsdelivr.net/npm/web-streams-polyfill@3/dist/polyfill.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/streamsaver@2.0.6/StreamSaver.min.js"></script>
+    <script>
+        // 必须配置：StreamSaver 需要一个中间人页面来配合 ServiceWorker
+        // 在本地 localhost 开发环境下，可以直接用官方提供的 github pages
+        streamSaver.mitm = 'https://jimmywarting.github.io/StreamSaver.js/mitm.html?version=2.0.0'
+    </script>
+    <style>
+        /* 这是一个全新的页面，有它自己的样式 */
+        body { 
+            font-family: Arial, sans-serif; 
+            max-width: 600px; 
+            margin: 50px auto; 
+            padding: 20px; 
+            background-color: #f4f4f4; 
+        }
+        .container { 
+            text-align: center; 
+            padding: 30px; 
+            border: 1px solid #ddd; 
+            border-radius: 10px; 
+            box-shadow: 0 0 10px rgba(0,0,0,0.1); 
+            background-color: #fff; 
+        }
+        #fileName { 
+            font-size: 24px; 
+            font-weight: bold; 
+            margin-top: 0; 
+            color: #333; 
+            word-wrap: break-word; /* 确保长文件名能换行 */
+        }
+        #fileSize { 
+            font-size: 16px; 
+            color: #777; 
+        }
+        #passwordArea { 
+            display: none; /* 默认隐藏, JS会控制显示 */
+            margin-top: 20px; 
+        } 
+        #downloadArea { 
+            display: none; /* 默认隐藏, JS会控制显示 */
+            margin-top: 20px; 
+        } 
+        #status { 
+            margin-top: 15px; 
+            font-size: 14px; 
+        }
+        .success { color: green; }
+        .error { color: red; }
+        input[type="text"] { 
+            width: 150px; 
+            padding: 8px; 
+            border-radius: 4px; 
+            border: 1px solid #ccc; 
+            text-align: center; 
+        }
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            background-color: #2196F3;
+            color: white;
+            margin-left: 10px;
+        }
+        button:hover {
+            background-color: #1976D2;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 id="title">文件分享</h1>
+        <p id="fileName">正在加载文件信息...</p>
+        <p id="fileSize"></p>
+
+        <!-- 1. 提取码区域 (默认隐藏) -->
+        <div id="passwordArea">
+            <p>此文件需要提取码才能访问：</p>
+            <input type="text" id="passwordInput" placeholder="请输入提取码">
+            <button id="verifyBtn">提取</button>
+        </div>
+
+        <!-- 2. 下载区域 (默认隐藏) -->
+        <div id="downloadArea">
+            <button id="downloadBtn">立即下载</button>
+            <button id="saveBtn" style="background-color: #4CAF50;">保存到我的云盘</button>
+        </div>
+
+        <!-- 3. 状态显示 -->
+        <div id="status"></div>
+    </div>
+
+    <script>
+        // 1. 获取页面元素
+        const title = document.getElementById('title');
+        const fileName = document.getElementById('fileName');
+        const fileSize = document.getElementById('fileSize');
+        const passwordArea = document.getElementById('passwordArea');
+        const downloadArea = document.getElementById('downloadArea');
+        const passwordInput = document.getElementById('passwordInput');
+        const verifyBtn = document.getElementById('verifyBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const status = document.getElementById('status');
+        const saveBtn = document.getElementById('saveBtn');
+
+        let shareCode = ''; 
+        // 【新增 1】全局变量，用来暂存验证成功后的分享信封
+        let cachedShareEnvelope = null; 
+
+        // 显示状态辅助函数
+        function showStatus(message, type = 'error') {
+            status.textContent = message;
+            status.className = type;
+        }
+
+        // 格式化文件大小
+        function formatFileSize(bytes) {
+            if (!bytes || bytes === 0) return '';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        // 【新增 2】通用的 Worker 任务运行器 (必须加上这个)
+        function runWorkerTask(message) {
+            return new Promise((resolve, reject) => {
+                const worker = new Worker('worker.js'); // 确保 worker.js 在同级目录
+                worker.onmessage = function(e) {
+                    const data = e.data;
+                    if (data.type === 'success') { worker.terminate(); resolve(data); } 
+                    else if (data.type === 'error') { worker.terminate(); reject(new Error(data.msg)); }
+                    else if (data.type === 'progress') { showStatus(data.msg, 'success'); }
+                };
+                worker.onerror = function(err) { worker.terminate(); reject(new Error("Worker Error")); };
+                worker.postMessage(message);
+            });
+        }
+
+        // --- 逻辑 1: 页面加载时 ---
+        window.onload = async () => {
+            const params = new URLSearchParams(window.location.search);
+            shareCode = params.get('code');
+
+            if (!shareCode) {
+                title.textContent = '错误';
+                fileName.textContent = '无效的分享链接。';
+                return;
+            }
+
+            try {
+                const response = await fetch(`http://localhost:5000/api/shares/${shareCode}`);
+                const data = await response.json();
+
+                if (data.status !== 'success') throw new Error(data.msg);
+
+                fileName.textContent = data.file_name;
+                fileSize.textContent = formatFileSize(data.file_size);
+
+                if (data.password_protected) {
+                    passwordArea.style.display = 'block';
+                } else {
+                    downloadArea.style.display = 'block';
+                }
+
+            } catch (e) {
+                title.textContent = '错误';
+                fileName.textContent = `加载失败: ${e.message}`;
+            }
+        };
+
+        // --- 逻辑 2: 点击 "提取" 按钮时 (验证) ---
+        verifyBtn.addEventListener('click', async () => {
+            const password = passwordInput.value;
+            if (!password) return showStatus('请输入提取码');
+            showStatus('验证中...', 'success');
+
+            try {
+                const response = await fetch('http://localhost:5000/api/shares/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include', 
+                    body: JSON.stringify({ share_code: shareCode, password: password })
+                });
+
+                const data = await response.json();
+                if (data.status !== 'success') throw new Error(data.msg);
+
+                // 【新增 3】验证成功后，保存后端返回的信封！
+                if (data.key_envelope) {
+                    cachedShareEnvelope = data.key_envelope; 
+                    console.log("已获取分享信封");
+                }
+
+                showStatus('验证成功！', 'success');
+                passwordArea.style.display = 'none';
+                downloadArea.style.display = 'block';
+
+            } catch (e) {
+                showStatus(`验证失败: ${e.message}`, 'error');
+            }
+        });
+
+        // --- 逻辑 3: 点击 "保存到我的云盘" 按钮时 (核心修复) ---
+        saveBtn.addEventListener('click', async () => {
+            // 1. 基础检查：是否有信封 (必须先验证提取码)
+            if (!cachedShareEnvelope) {
+                 return showStatus('无法获取文件密钥，请重新输入提取码验证', 'error');
+            }
+
+            // --- 【新增步骤】先检查是否登录！---
+            // 我们发一个轻量级的请求(比如获取文件列表)，仅仅是为了看它是否返回 401
+            try {
+                // 使用 'HEAD' 方法或者 'GET' 都可以，这里用 GET 请求文件列表接口来探测
+                const checkLoginRes = await fetch('http://localhost:5000/api/myfiles', { 
+                    method: 'GET',
+                    credentials: 'include' 
+                });
+
+                if (checkLoginRes.status === 401) {
+                    // --- 未登录处理逻辑 ---
+                    sessionStorage.setItem('redirectAfterLogin', window.location.href);
+                    if (confirm('保存文件需要先登录。是否立即前往登录页面？')) {
+                        window.location.href = 'index.html';
+                    }
+                    return; // ⛔️ 终止后续操作，不弹密码框
+                }
+            } catch (e) {
+                // 网络错误等
+                return showStatus(`登录状态检查失败: ${e.message}`, 'error');
+            }
+
+            // ============================================
+            // 只有上面的检查通过（已登录），才会执行下面的代码
+            // ============================================
+
+            const sharePassword = passwordInput.value; // 获取刚才输入的提取码
+
+            // 2. 提示输入登录密码 (用于生成新信封)
+            const userPassword = prompt("【保存文件】\n请输入您的登录密码：\n(我们需要用它加密文件密钥，以便存入您的网盘)");
+            if (!userPassword) return;
+
+            showStatus('正在转存密钥...', 'success');
+            saveBtn.disabled = true;
+
+            try {
+                // 3. Worker: 密钥转码 (ShareEnvelope -> UserEnvelope)
+                const result = await runWorkerTask({
+                    type: 'transcode_key',
+                    shareEnvelope: cachedShareEnvelope, 
+                    sharePassword: sharePassword,       
+                    userPassword: userPassword          
+                });
+
+                const newUserEnvelope = result.userEnvelope; 
+
+                // 4. 调用后端保存接口
+                const response = await fetch('http://localhost:5000/api/shares/save', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include', 
+                    body: JSON.stringify({
+                        share_code: shareCode,
+                        key_envelope: newUserEnvelope 
+                    })
+                });
+
+                // 虽然前面检查过登录，但为了保险（比如刚才那一瞬间Cookie过期了），保留这个判断
+                if (response.status === 401) {
+                    sessionStorage.setItem('redirectAfterLogin', window.location.href);
+                    alert('登录已过期，请重新登录。');
+                    window.location.href = 'index.html';
+                    return;
+                }
+
+                const data = await response.json();
+                if (data.status !== 'success') throw new Error(data.msg);
+
+                showStatus('保存成功！文件已存入您的网盘。', 'success');
+
+            } catch (e) {
+                showStatus(`保存失败: ${e.message}`, 'error');
+            } finally {
+                saveBtn.disabled = false;
+            }
+        });
+
+        // --- 逻辑 4: 下载 ---
+        // share.html - 下载按钮逻辑
+
+        downloadBtn.addEventListener('click', async () => {
+            // 1. 检查是否有信封 (cachedShareEnvelope)
+            // 必须先通过 verifyBtn 的验证，拿到 cachedShareEnvelope
+            const password = passwordInput.value; // 用户输入的提取码
+            if (!cachedShareEnvelope || !password) {
+                return showStatus('请先输入提取码并验证', 'error');
+            }
+
+            downloadBtn.disabled = true;
+            downloadBtn.textContent = '下载中...';
+
+            try {
+                // 2. 获取加密文件流 (通过后端代理或直接下载)
+                // 后端 api/shares/download/<code2> 返回的是 encrypted stream
+                const fileRes = await fetch(`http://localhost:5000/api/shares/download/${shareCode}`,
+                    {credentials: 'include'}
+                );
+
+                if (!fileRes.ok) throw new Error("文件下载请求失败");
+                
+                const encryptedBlob = await fileRes.blob();
+
+                showStatus('正在解密...', 'loading');
+
+                // 3. Worker: 解开信封获取 Hash
+                // 这里我们复用 unwrap_envelope，只是密码传的是 提取码
+                const unwrapResult = await runWorkerTask({
+                    type: 'unwrap_envelope',
+                    envelope: cachedShareEnvelope,
+                    password: password 
+                });
+                const fileHash = unwrapResult.fileHash;
+
+                // 4. Worker: 解密文件
+                const encryptedBuffer = await encryptedBlob.arrayBuffer();
+                const decryptResult = await runWorkerTask({
+                    type: 'decrypt_chunk',
+                    chunkBuffer: encryptedBuffer,
+                    fileHash: fileHash,
+                    chunkIndex: 0,
+                    chunkSize: encryptedBuffer.byteLength
+                });
+
+                // 5. 触发浏览器下载
+                const originalName = document.getElementById('fileName').textContent;
+                const decryptedBlob = new Blob([decryptResult.decryptedBuffer]);
+                
+                // 动态创建下载链接
+                const url = window.URL.createObjectURL(decryptedBlob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = originalName;
+                document.body.appendChild(a);
+                a.click();
+                window.URL.revokeObjectURL(url);
+                document.body.removeChild(a);
+
+                showStatus('下载完成', 'success');
+
+            } catch (e) {
+                showStatus(`下载失败: ${e.message}`, 'error');
+            } finally {
+                downloadBtn.disabled = false;
+                downloadBtn.textContent = '立即下载';
+            }
+        });
+
+        
+    </script>
+</body>
+</html>
